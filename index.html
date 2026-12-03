@@ -174,7 +174,7 @@
   <div class="layout">
     <div class="sidebar">
       <div class="search">
-        <input id="searchBox" type="text" placeholder="Search projects (4+ characters)" aria-label="Search all project fields" aria-describedby="searchCount" />
+        <input id="searchBox" type="text" placeholder="Search projects (3+ characters)" aria-label="Search all project fields" aria-describedby="searchCount" />
         <div id="searchCount" class="search-count" role="status" aria-live="polite"></div>
       </div>
       <div id="list" class="list"></div>
@@ -316,13 +316,13 @@
 
         function applySearch() {
           const q = normalizeSearchText(searchBox.value);
-          const filtered = q.length >= 4
+          const filtered = q.length >= 3
             ? allPlacemarks.filter(place => matchesProjectSearch(place, q))
             : allPlacemarks;
 
-          searchCount.textContent = q.length >= 4
+          searchCount.textContent = q.length >= 3
             ? `Found: ${filtered.length} / ${allPlacemarks.length} projects`
-            : `${allPlacemarks.length} projects · Type 4+ characters`;
+            : `${allPlacemarks.length} projects · Type 3+ characters`;
 
           // Avoid unnecessary redraws while typing or when results are unchanged.
           if (filtered.length === visiblePlaces.length &&
@@ -472,7 +472,7 @@
     }
 
     function matchesProjectSearch(place, query) {
-      return query.length < 4 || place.searchFields.some(field => field.includes(query));
+      return query.length < 3 || place.searchFields.some(field => field.includes(query));
     }
 
     function buildSearchFields(pm, name, categoryPath, descriptionHtml, lat, lng) {
