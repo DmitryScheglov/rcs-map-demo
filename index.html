@@ -33,6 +33,12 @@
       z-index: 5;
     }
 
+    .search-count {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #666;
+    }
+
     .sidebar input {
       width: 100%;
       box-sizing: border-box;
@@ -168,7 +174,8 @@
   <div class="layout">
     <div class="sidebar">
       <div class="search">
-        <input id="searchBox" type="text" placeholder="Search location name..." />
+        <input id="searchBox" type="text" placeholder="Search projects (4+ characters)" aria-label="Search all project fields" aria-describedby="searchCount" />
+        <div id="searchCount" class="search-count" role="status" aria-live="polite"></div>
       </div>
       <div id="list" class="list"></div>
     </div>
@@ -192,7 +199,7 @@
     let infoWindow;
     let projectMarkers = [];
 
-    // { name, lat, lng, descriptionHtml, iconHref, categoryPath }
+    // { name, lat, lng, descriptionHtml, iconHref, categoryPath, searchFields }
     let allPlacemarks = [];
 
     // "Category > Sub" => items[]
@@ -304,15 +311,46 @@
         renderProjectMarkers(allPlacemarks);
 
         const searchBox = document.getElementById("searchBox");
-        searchBox.addEventListener("input", () => {
-          const q = searchBox.value.trim().toLowerCase();
-          const filtered = q
-            ? allPlacemarks.filter(p => (p.name || "").toLowerCase().includes(q))
+        const searchCount = document.getElementById("searchCount");
+        let visiblePlaces = allPlacemarks;
+
+        function applySearch() {
+          const q = normalizeSearchText(searchBox.value);
+          const filtered = q.length >= 4
+            ? allPlacemarks.filter(place => matchesProjectSearch(place, q))
             : allPlacemarks;
 
-          const groupedFiltered = groupByCategory(filtered);
-          renderGroupedList(groupedFiltered);
-        });
+          searchCount.textContent = q.length >= 4
+            ? `Found: ${filtered.length} / ${allPlacemarks.length} projects`
+            : `${allPlacemarks.length} projects · Type 4+ characters`;
+
+          // Avoid unnecessary redraws while typing or when results are unchanged.
+          if (filtered.length === visiblePlaces.length &&
+              filtered.every((place, i) => place === visiblePlaces[i])) return;
+
+          visiblePlaces = filtered;
+          renderGroupedList(groupByCategory(filtered));
+
+          // Keep the original markers; only change their visibility.
+          const matching = new Set(filtered);
+          const bounds = new google.maps.LatLngBounds();
+          infoWindow.close();
+          allPlacemarks.forEach((place, i) => {
+            const visible = matching.has(place);
+            projectMarkers[i].setVisible(visible);
+            if (visible) bounds.extend({ lat: place.lat, lng: place.lng });
+          });
+
+          if (filtered.length) {
+            map.fitBounds(bounds);
+            google.maps.event.addListenerOnce(map, "idle", () => {
+              if (map.getZoom() > 15) map.setZoom(15);
+            });
+          }
+        }
+
+        searchBox.addEventListener("input", applySearch);
+        applySearch();
 
       } catch (err) {
         console.error(err);
@@ -411,13 +449,15 @@
         const styleUrl = (textOfFirst(pm, "styleUrl") || "").trim();
         const iconHref = resolveIconHref(styleUrl);
 
+        const categoryPath = pathParts.join(" > ") || "Uncategorized";
         out.push({
           name,
           lat,
           lng,
           descriptionHtml,
           iconHref,
-          categoryPath: pathParts.join(" > ") || "Uncategorized"
+          categoryPath,
+          searchFields: buildSearchFields(pm, name, categoryPath, descriptionHtml, lat, lng)
         });
       }
 
@@ -425,6 +465,42 @@
       for (const f of childFolders) {
         walkContainer(f, pathParts, out);
       }
+    }
+
+    function normalizeSearchText(value) {
+      return String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    }
+
+    function matchesProjectSearch(place, query) {
+      return query.length < 4 || place.searchFields.some(field => field.includes(query));
+    }
+
+    function buildSearchFields(pm, name, categoryPath, descriptionHtml, lat, lng) {
+      const values = [name, categoryPath, lat.toFixed(5), lng.toFixed(5)];
+      const extendedData = pm.getElementsByTagName("ExtendedData")[0];
+      if (extendedData) {
+        for (const data of extendedData.getElementsByTagName("Data")) {
+          values.push(data.getElementsByTagName("value")[0]?.textContent || "");
+        }
+        for (const data of extendedData.getElementsByTagName("SimpleData")) {
+          values.push(data.textContent || "");
+        }
+      }
+      // Older KML exports may contain project details only in the popup HTML.
+      if (!extendedData && descriptionHtml) {
+        const doc = new DOMParser().parseFromString(descriptionHtml, "text/html");
+        doc.querySelectorAll("script, style, template").forEach(node => node.remove());
+        const rows = Array.from(doc.querySelectorAll("tr"));
+        if (rows.length) {
+          for (const row of rows) {
+            const cells = Array.from(row.cells);
+            values.push(...cells.slice(cells.length > 1 ? 1 : 0).map(cell => cell.textContent));
+          }
+        } else {
+          values.push(doc.body.textContent);
+        }
+      }
+      return values.map(normalizeSearchText).filter(Boolean);
     }
 
     function textOfFirst(parent, tagName) {
